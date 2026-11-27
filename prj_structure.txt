@@ -1,0 +1,19 @@
+<Group's ID>/                        # Nén thư mục này thành <Group's ID>.zip khi nộp
+├── Report.pdf                       # Báo cáo tối đa 15 trang (cỡ chữ 12pt, không dán source code)
+└── Code/                            # Toàn bộ mã nguồn dự án Node.js
+    ├── package.json                 # Khai báo dependencies (bitcoinjs-lib, ecpair, @bitcoinerlab/secp256k1)
+    ├── README.md                    # Hướng dẫn cài đặt và thứ tự chạy từng lệnh
+    ├── data/                        # Lưu tạm key, địa chỉ và TXID đã test để tiện demo khi vấn đáp
+    │   ├── p2pkh_wallet.json
+    │   └── multisig_wallet.json
+    └── src/
+        ├── config.js                # Cấu hình mạng Bitcoin Testnet và API endpoint (mempool.space)
+        ├── utils/
+        │   ├── api.js               # Hàm gọi API lấy UTXO, lấy raw tx hex và broadcast giao dịch
+        │   └── scriptInspector.js   # Hàm giải mã và in ra ASM/Hex của scriptPubKey, redeemScript, scriptSig
+        ├── task1_p2pkh/
+        │   ├── 1_generate_p2pkh.js  # Sinh Private Key, Public Key, địa chỉ P2PKH và lưu vào data/
+        │   └── 2_spend_p2pkh.js     # Lấy UTXO từ địa chỉ P2PKH, tạo chữ ký mở khóa và broadcast
+        └── task2_multisig/
+            ├── 1_create_multisig.js # Sinh 2 cặp khóa, tạo 2-of-2 redeemScript và địa chỉ P2SH
+            └── 2_spend_multisig.js  # Lấy UTXO từ địa chỉ P2SH, ký đủ 2 chữ ký và broadcast
