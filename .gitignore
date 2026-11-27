@@ -1,0 +1,5 @@
+node_modules/
+Code/data/*.json
+!Code/data/*.example.json
+*.zip
+.env
