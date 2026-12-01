@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url';
 import * as bitcoin from 'bitcoinjs-lib';
 import { ECPairFactory } from 'ecpair';
 import * as ecc from '@bitcoinerlab/secp256k1';
+import { inspectScript } from '../utils/scriptInspector.js';
+import { broadcastTransaction, getFeeRate, fetchText, fetchJson, selectUtxo } from '../utils/api.js';
 
 bitcoin.initEccLib(ecc);
 const ECPair = ECPairFactory(ecc);
@@ -20,7 +22,6 @@ const ECPair = ECPairFactory(ecc);
 const BITCOIN_NETWORK = bitcoin.networks.testnet;
 const VALID_WALLET_NETWORKS = new Set(['testnet', 'testnet3', 'testnet4']);
 const DUST_LIMIT_SATS = 546;
-const MIN_RELAY_FEE_RATE = 1; // sat/vB minimum standard relay rate on Testnet3/4
 // Worst-case compressed P2PKH input size: 32 txid + 4 vout + 1 varint + 108 scriptSig (73B DER+sighash + 33B pubkey) + 4 seq.
 const MAX_P2PKH_INPUT_BYTES = 149;
 const P2PKH_OUTPUT_BYTES = 34; // 8 value + 1 varint + 25 scriptPubKey
@@ -146,80 +147,6 @@ function loadAndValidateWallet() {
   }
 
   return { wallet, keyPair, expectedScriptPubKey: derived.output };
-}
-
-/**
- * Fetches JSON from a REST endpoint with error handling.
- * @param {string} url
- */
-async function fetchJson(url) {
-  const res = await fetch(url);
-  if (!res.ok) {
-    const detail = await res.text();
-    throw new Error(`GET ${url} failed (${res.status}): ${detail}`);
-  }
-  return res.json();
-}
-
-/**
- * Fetches plain text (e.g., raw transaction hex) from a REST endpoint.
- * @param {string} url
- */
-async function fetchText(url) {
-  const res = await fetch(url);
-  if (!res.ok) {
-    const detail = await res.text();
-    throw new Error(`GET ${url} failed (${res.status}): ${detail}`);
-  }
-  return res.text();
-}
-
-/**
- * Broadcasts a signed raw transaction hex via mempool.space.
- * @param {string} apiBase
- * @param {string} rawTxHex
- * @returns {Promise<string>} Confirmed TXID returned by the node API.
- */
-async function broadcastTransaction(apiBase, rawTxHex) {
-  const res = await fetch(`${apiBase}/tx`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain' },
-    body: rawTxHex,
-  });
-  const body = (await res.text()).trim();
-  if (!res.ok) {
-    throw new Error(`Broadcast rejected (${res.status}): ${body}`);
-  }
-  if (!/^[0-9a-fA-F]{64}$/.test(body)) {
-    throw new Error(`Unexpected broadcast response from API: "${body}"`);
-  }
-  return body;
-}
-
-/**
- * Queries recommended fee rate (sat/vB); falls back to 2 sat/vB if unavailable.
- * @param {string} apiBase
- */
-async function getFeeRate(apiBase) {
-  try {
-    const fees = await fetchJson(`${apiBase}/v1/fees/recommended`);
-    const rate = Number(fees.halfHourFee || fees.economyFee || fees.fastestFee || 2);
-    return Number.isFinite(rate) && rate >= MIN_RELAY_FEE_RATE ? Math.ceil(rate) : 2;
-  } catch {
-    return 2;
-  }
-}
-
-/**
- * Selects the best UTXO (preferring confirmed UTXOs, then largest value).
- * @param {Array} utxos
- */
-function selectUtxo(utxos) {
-  const sorted = [...utxos].sort((a, b) => {
-    const confDiff = Number(Boolean(b.status?.confirmed)) - Number(Boolean(a.status?.confirmed));
-    return confDiff !== 0 ? confDiff : b.value - a.value;
-  });
-  return sorted[0];
 }
 
 /**
