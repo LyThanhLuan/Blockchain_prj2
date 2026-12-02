@@ -12,15 +12,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as bitcoin from 'bitcoinjs-lib';
-import * as ecc from '@bitcoinerlab/secp256k1';
 import { ECPair, NETWORK } from '../config.js';
-import {
-  broadcastTransaction,
-  fetchJson,
-  fetchText,
-  getFeeRate,
-  selectUtxo,
-} from '../utils/api.js';
+import { broadcastTransaction, getFeeRate, fetchText, fetchJson, selectUtxo, resolveNetworkEndpoints, validator, parseCliArgs} from '../utils/api.js';
 import { inspectScript } from '../utils/scriptInspector.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -48,57 +41,31 @@ function outputSize(script) {
   return 8 + compactSizeLength(script.length) + script.length;
 }
 
-/**
- * Conservative serialized size for one legacy P2SH 2-of-2 input.
- * The scriptSig contains OP_0, two maximum-sized signatures, and the redeem script.
- */
 function estimateMaxInputSize(redeemScript) {
-  const scriptSigLength =
-    1 +
-    2 * (1 + MAX_DER_SIGNATURE_BYTES) +
-    scriptPushPrefixLength(redeemScript.length) +
-    redeemScript.length;
+  const scriptSigLength = 1 + 2 * (1 + MAX_DER_SIGNATURE_BYTES) + scriptPushPrefixLength(redeemScript.length) + redeemScript.length;
 
   return 32 + 4 + compactSizeLength(scriptSigLength) + scriptSigLength + 4;
 }
 
 function estimateMaxTxSize(destinationScript, changeScript, redeemScript) {
-  const outputScripts = changeScript
-    ? [destinationScript, changeScript]
-    : [destinationScript];
+  const outputScripts = changeScript ? [destinationScript, changeScript] : [destinationScript];
 
   return (
-    4 +
-    compactSizeLength(1) +
-    compactSizeLength(outputScripts.length) +
-    4 +
-    estimateMaxInputSize(redeemScript) +
-    outputScripts.reduce((total, script) => total + outputSize(script), 0)
-  );
+    4 + compactSizeLength(1) + compactSizeLength(outputScripts.length) + 
+    4 + estimateMaxInputSize(redeemScript) + outputScripts.reduce((total, script) => total + outputSize(script), 0));
 }
 
-function planAmounts({
-  utxoValue,
-  requestedAmount,
-  feeRate,
-  destinationScript,
-  changeScript,
-  redeemScript,
-}) {
-  const feeForOneOutput = Math.ceil(
-    estimateMaxTxSize(destinationScript, null, redeemScript) * feeRate
-  );
+function planAmounts({utxoValue, requestedAmount, feeRate, destinationScript, changeScript, redeemScript}) {
+  const feeForOneOutput = Math.ceil(estimateMaxTxSize(destinationScript, null, redeemScript) * feeRate);
 
   if (requestedAmount === null) {
     const sendAmount = utxoValue - feeForOneOutput;
 
     if (sendAmount < DUST_LIMIT_SATS) {
-      throw new Error(
-        `UTXO ${utxoValue} sats không đủ sau phí ước tính ${feeForOneOutput} sats.`
-      );
+      throw new Error(`UTXO ${utxoValue} sats không đủ sau phí ước tính ${feeForOneOutput} sats.`);
     }
 
-    return { sendAmount, changeAmount: 0 };
+    return { sendAmount, changeAmount: 0, fee: feeForOneOutput };
   }
 
   if (requestedAmount < DUST_LIMIT_SATS) {
@@ -106,114 +73,19 @@ function planAmounts({
   }
 
   if (utxoValue - requestedAmount < feeForOneOutput) {
-    throw new Error(
-      `Không đủ tiền: cần ít nhất ${requestedAmount + feeForOneOutput} sats gồm cả phí.`
-    );
+    throw new Error(`Không đủ tiền: cần ít nhất ${requestedAmount + feeForOneOutput} sats gồm cả phí.`);
   }
 
-  const feeForTwoOutputs = Math.ceil(
-    estimateMaxTxSize(destinationScript, changeScript, redeemScript) * feeRate
-  );
+  const feeForTwoOutputs = Math.ceil(estimateMaxTxSize(destinationScript, changeScript, redeemScript) * feeRate);
   const possibleChange = utxoValue - requestedAmount - feeForTwoOutputs;
 
   if (possibleChange >= DUST_LIMIT_SATS) {
-    return { sendAmount: requestedAmount, changeAmount: possibleChange };
+    return { sendAmount: requestedAmount, changeAmount: possibleChange, fee: feeForTwoOutputs };
   }
 
+  const leftover = utxoValue - requestedAmount;
   // Bỏ output tiền thừa dưới dust; phần còn lại được tính vào phí.
-  return { sendAmount: requestedAmount, changeAmount: 0 };
-}
-
-function validator(pubkey, messageHash, signature) {
-  return ecc.verify(messageHash, pubkey, signature);
-}
-
-function parseCliArgs(argv) {
-  const allowedFlags = new Set(['--dry-run', '--testnet3', '--testnet4']);
-  const flags = new Set();
-  const positional = [];
-
-  for (const arg of argv) {
-    if (arg.startsWith('--')) {
-      if (!allowedFlags.has(arg)) {
-        throw new Error(
-          `Cờ không hợp lệ "${arg}". Dùng: --dry-run, --testnet3 hoặc --testnet4.`
-        );
-      }
-      flags.add(arg);
-    } else {
-      positional.push(arg);
-    }
-  }
-
-  if (flags.has('--testnet3') && flags.has('--testnet4')) {
-    throw new Error('Không thể dùng đồng thời --testnet3 và --testnet4.');
-  }
-
-  if (positional.length < 1 || positional.length > 2) {
-    throw new Error(
-      'Cách dùng: node src/multisig/spend_multisig.js <destination_address> [amount_sats] [--dry-run] [--testnet3|--testnet4]'
-    );
-  }
-
-  let amountArg = null;
-  if (positional[1] !== undefined) {
-    if (!/^\d+$/.test(positional[1])) {
-      throw new Error('amount_sats phải là số nguyên dương.');
-    }
-
-    amountArg = Number(positional[1]);
-    if (!Number.isSafeInteger(amountArg) || amountArg <= 0) {
-      throw new Error('amount_sats phải là số nguyên dương hợp lệ.');
-    }
-  }
-
-  return {
-    destinationAddress: positional[0],
-    amountArg,
-    dryRun: flags.has('--dry-run'),
-    testnet3: flags.has('--testnet3'),
-    testnet4: flags.has('--testnet4'),
-  };
-}
-
-function resolveEndpoints(walletNetwork, flags) {
-  const normalizedWalletNetwork =
-    walletNetwork === 'testnet4' ? 'testnet4' : 'testnet3';
-
-  const selectedNetwork = flags.testnet4
-    ? 'testnet4'
-    : flags.testnet3
-      ? 'testnet3'
-      : normalizedWalletNetwork;
-
-  if (
-    (flags.testnet3 || flags.testnet4) &&
-    selectedNetwork !== normalizedWalletNetwork
-  ) {
-    console.warn(
-      `Cảnh báo: ví ghi network ${normalizedWalletNetwork}, đang chọn ${selectedNetwork}.`
-    );
-  }
-
-  if (process.env.MEMPOOL_API_BASE) {
-    const apiBase = process.env.MEMPOOL_API_BASE.replace(/\/+$/, '');
-    return {
-      networkName: selectedNetwork,
-      label: `${selectedNetwork} (custom API)`,
-      apiBase,
-      explorerBase: apiBase.replace(/\/api$/, ''),
-    };
-  }
-
-  const chainPath = selectedNetwork === 'testnet4' ? 'testnet4' : 'testnet';
-
-  return {
-    networkName: selectedNetwork,
-    label: selectedNetwork === 'testnet4' ? 'Testnet4' : 'Testnet3',
-    apiBase: `https://mempool.space/${chainPath}/api`,
-    explorerBase: `https://mempool.space/${chainPath}`,
-  };
+  return { sendAmount: requestedAmount, changeAmount: 0, fee: leftover };
 }
 
 function loadAndValidateWallet() {
@@ -310,15 +182,14 @@ function loadAndValidateWallet() {
 
 async function main() {
   const cli = parseCliArgs(process.argv.slice(2));
-  const { wallet, keyPair1, keyPair2, redeemScript, expectedScriptPubKey } =
-    loadAndValidateWallet();
+  const { wallet, keyPair1, keyPair2, redeemScript, expectedScriptPubKey } = loadAndValidateWallet();
 
-  const endpoints = resolveEndpoints(wallet.network || 'testnet3', cli);
+  const endpoints = resolveNetworkEndpoints(wallet.network || 'testnet3', cli);
 
   let destinationScript;
   try {
     destinationScript = bitcoin.address.toOutputScript(
-      cli.destinationAddress,
+      cli.destinationArg,
       NETWORK
     );
   } catch (error) {
@@ -329,41 +200,29 @@ async function main() {
 
   console.log(`=== Chi tiêu ví multisig 2-of-2 (${endpoints.label}) ===`);
   console.log(`Ví nguồn    : ${wallet.address}`);
-  console.log(`Địa chỉ nhận: ${cli.destinationAddress}`);
+  console.log(`Địa chỉ nhận: ${cli.destinationArg}`);
 
   const utxoUrl = `${endpoints.apiBase}/address/${encodeURIComponent(wallet.address)}/utxo`;
   const utxos = await fetchJson(utxoUrl);
 
   if (!Array.isArray(utxos) || utxos.length === 0) {
-    throw new Error(
-      `Không tìm thấy UTXO cho ${wallet.address}. Hãy nạp Testnet BTC vào ví trước.`
-    );
+    throw new Error(`Không tìm thấy UTXO cho ${wallet.address}. Hãy nạp Testnet BTC vào ví trước.`);
   }
 
   const utxo = selectUtxo(utxos);
+
   if (!utxo) {
     throw new Error('Không chọn được UTXO để chi tiêu.');
   }
-  if (
-    !/^[0-9a-f]{64}$/i.test(utxo.txid) ||
-    !Number.isSafeInteger(utxo.vout) ||
-    utxo.vout < 0 ||
-    !Number.isSafeInteger(utxo.value) ||
-    utxo.value <= 0
-  ) {
+
+  if (!/^[0-9a-f]{64}$/i.test(utxo.txid) || !Number.isSafeInteger(utxo.vout) || utxo.vout < 0 || !Number.isSafeInteger(utxo.value) || utxo.value <= 0) {
     throw new Error('Mempool API trả về UTXO không hợp lệ.');
   }
 
-  const status = utxo.status?.confirmed
-    ? 'confirmed'
-    : 'unconfirmed (in mempool)';
-  console.log(
-    `UTXO được chọn: ${utxo.txid}:${utxo.vout} (${utxo.value} sats, ${status})`
-  );
+  const status = utxo.status?.confirmed? 'confirmed' : 'unconfirmed (in mempool)';
+  console.log(`UTXO được chọn: ${utxo.txid}:${utxo.vout} (${utxo.value} sats, ${status})`);
 
-  const previousTxHex = (
-    await fetchText(`${endpoints.apiBase}/tx/${utxo.txid}/hex`)
-  ).trim();
+  const previousTxHex = (await fetchText(`${endpoints.apiBase}/tx/${utxo.txid}/hex`)).trim();
 
   const previousTx = bitcoin.Transaction.fromHex(previousTxHex);
   if (previousTx.getId() !== utxo.txid) {
@@ -396,7 +255,7 @@ async function main() {
     redeemScript,
   });
   psbt.addOutput({
-    address: cli.destinationAddress,
+    address: cli.destinationArg,
     value: sendAmount,
   });
 
@@ -412,19 +271,14 @@ async function main() {
   psbt.signInput(0, keyPair2);
 
   const partialSignatures = psbt.data.inputs[0].partialSig || [];
-  const signedPublicKeys = new Set(
-    partialSignatures.map((signature) => signature.pubkey.toString('hex'))
-  );
+  const signedPublicKeys = new Set(partialSignatures.map((signature) => signature.pubkey.toString('hex')));
+
   const expectedPublicKeys = new Set([
     wallet.publicKey1Hex.toLowerCase(),
     wallet.publicKey2Hex.toLowerCase(),
   ]);
 
-  if (
-    partialSignatures.length !== 2 ||
-    signedPublicKeys.size !== 2 ||
-    [...expectedPublicKeys].some((publicKey) => !signedPublicKeys.has(publicKey))
-  ) {
+  if (partialSignatures.length !== 2 || signedPublicKeys.size !== 2 || [...expectedPublicKeys].some((publicKey) => !signedPublicKeys.has(publicKey))) {
     throw new Error('Cần đúng hai chữ ký, tương ứng với cả hai public key của ví.');
   }
 
@@ -460,10 +314,7 @@ async function main() {
 
   console.log('\n--- Script giao dịch ---');
   console.log(`Redeem script: ${bitcoin.script.toASM(redeemScript)}`);
-  inspectScript(
-    'Unlocking script (OP_0 <signature1> <signature2> <redeemScript>)',
-    tx.ins[0].script
-  );
+  inspectScript('Unlocking script (OP_0 <signature1> <signature2> <redeemScript>)', tx.ins[0].script);
   console.log(`Raw transaction: ${rawTxHex}`);
 
   if (cli.dryRun) {
@@ -487,7 +338,7 @@ async function main() {
     fundingVout: utxo.vout,
     fundingValueSats: utxo.value,
     spendTxid: txid,
-    destinationAddress: cli.destinationAddress,
+    destinationAddress: cli.destinationArg,
     sendAmountSats: sendAmount,
     changeAmountSats: changeAmount,
     feeSats: actualFee,

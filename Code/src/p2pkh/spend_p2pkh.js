@@ -14,7 +14,7 @@ import * as bitcoin from 'bitcoinjs-lib';
 import { ECPairFactory } from 'ecpair';
 import * as ecc from '@bitcoinerlab/secp256k1';
 import { inspectScript } from '../utils/scriptInspector.js';
-import { broadcastTransaction, getFeeRate, fetchText, fetchJson, selectUtxo } from '../utils/api.js';
+import { broadcastTransaction, getFeeRate, fetchText, fetchJson, selectUtxo, resolveNetworkEndpoints, validator, parseCliArgs } from '../utils/api.js';
 
 bitcoin.initEccLib(ecc);
 const ECPair = ECPairFactory(ecc);
@@ -30,41 +30,6 @@ const TX_OVERHEAD_BYTES = 10; // 4 version + 1 vin count + 1 vout count + 4 lock
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const WALLET_PATH = path.resolve(__dirname, '../../data/p2pkh_wallet.json');
-
-/**
- * Resolves network configuration and mempool.space endpoints.
- * Defaults to the network stored in wallet.json (normalizing 'testnet' -> 'testnet3').
- * @param {string} walletNetwork
- * @param {{ testnet3: boolean, testnet4: boolean }} flags
- */
-function resolveNetworkEndpoints(walletNetwork, flags) {
-  if (flags.testnet3 && flags.testnet4) {
-    throw new Error('Cannot specify both --testnet3 and --testnet4.');
-  }
-
-  const normalizedWalletNet = walletNetwork === 'testnet4' ? 'testnet4' : 'testnet3';
-  const selectedNet = flags.testnet4 ? 'testnet4' : flags.testnet3 ? 'testnet3' : normalizedWalletNet;
-
-  if ((flags.testnet3 || flags.testnet4) && selectedNet !== normalizedWalletNet) {
-    console.warn(
-      `Warning: Wallet was created for ${normalizedWalletNet}, but spending against ${selectedNet}.`
-    );
-  }
-
-  if (process.env.MEMPOOL_API_BASE) {
-    const apiBase = process.env.MEMPOOL_API_BASE.replace(/\/+$/, '');
-    const explorerBase = apiBase.replace(/\/api$/, '');
-    return { networkName: selectedNet, label: `${selectedNet} (custom API)`, apiBase, explorerBase };
-  }
-
-  const chainPath = selectedNet === 'testnet4' ? 'testnet4' : 'testnet';
-  return {
-    networkName: selectedNet,
-    label: selectedNet === 'testnet4' ? 'Testnet4' : 'Testnet3',
-    apiBase: `https://mempool.space/${chainPath}/api`,
-    explorerBase: `https://mempool.space/${chainPath}`,
-  };
-}
 
 /**
  * Loads wallet JSON and verifies all key, hash, address, and script fields match privateKeyWIF.
@@ -206,59 +171,6 @@ function planAmounts(utxoValue, requestedAmount, feeRate, destScriptLength) {
     `Change (${Math.max(0, potentialChange)} sats) is below dust limit (${DUST_LIMIT_SATS}); omitted to avoid dust output (fee=${leftover} sats).`
   );
   return { sendAmount: requestedAmount, changeAmount: 0, fee: leftover };
-}
-
-/**
- * Verifies an ECDSA signature against a message hash during PSBT validation.
- */
-function validator(pubkey, msghash, signature) {
-  return ecc.verify(msghash, pubkey, signature);
-}
-
-/**
- * Parses and validates CLI flags and positional arguments ([destinationAddress] [amountSats]).
- * @param {string[]} argv
- */
-function parseCliArgs(argv) {
-  const allowedFlags = new Set(['--dry-run', '--testnet3', '--testnet4']);
-  const flags = new Set();
-  const positional = [];
-
-  for (const arg of argv) {
-    if (arg.startsWith('--')) {
-      if (!allowedFlags.has(arg)) {
-        throw new Error(`Unknown flag "${arg}". Supported: --dry-run, --testnet3, --testnet4`);
-      }
-      flags.add(arg);
-    } else {
-      positional.push(arg);
-    }
-  }
-
-  if (positional.length > 2) {
-    throw new Error(
-      'Too many arguments. Usage: node src/p2pkh/spend_p2pkh.js [destination_address] [amount_sats]'
-    );
-  }
-
-  let amountArg = null;
-  if (positional[1] !== undefined) {
-    if (!/^\d+$/.test(positional[1])) {
-      throw new Error(`Invalid amount_sats "${positional[1]}". Must be a positive integer.`);
-    }
-    amountArg = Number(positional[1]);
-    if (!Number.isSafeInteger(amountArg) || amountArg <= 0) {
-      throw new Error(`Invalid amount_sats "${positional[1]}". Must be a positive integer.`);
-    }
-  }
-
-  return {
-    dryRun: flags.has('--dry-run'),
-    testnet3: flags.has('--testnet3'),
-    testnet4: flags.has('--testnet4'),
-    destinationArg: positional[0] || null,
-    amountArg,
-  };
 }
 
 async function main() {
