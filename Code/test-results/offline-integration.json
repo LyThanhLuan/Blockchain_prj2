@@ -1,0 +1,50 @@
+{
+  "generatedAt": "2026-12-06T07:57:22.881Z",
+  "runtime": "v22.17.0",
+  "total": 8,
+  "passed": 8,
+  "failed": 0,
+  "checks": [
+    {
+      "name": "wallet-generation",
+      "status": "PASS",
+      "detail": "P2PKH and 2-of-2 wallet files created successfully"
+    },
+    {
+      "name": "p2pkh-locking-script",
+      "status": "PASS",
+      "detail": "address, scriptPubKey hex, and ASM are consistent"
+    },
+    {
+      "name": "multisig-locking-script",
+      "status": "PASS",
+      "detail": "2-of-2 redeem script and P2SH address are consistent"
+    },
+    {
+      "name": "p2pkh-spend",
+      "status": "PASS",
+      "detail": "funding UTXO verified, signed, finalized, and mock-broadcast"
+    },
+    {
+      "name": "p2pkh-optional-destination",
+      "status": "PASS",
+      "detail": "omitted destination correctly defaults to source address"
+    },
+    {
+      "name": "multisig-spend",
+      "status": "PASS",
+      "detail": "two distinct signatures validated, finalized, and mock-broadcast"
+    },
+    {
+      "name": "dust-rejection",
+      "status": "PASS",
+      "detail": "multisig output below 546 sats is rejected"
+    },
+    {
+      "name": "wallet-tamper-detection",
+      "status": "PASS",
+      "detail": "inconsistent public key is rejected before network access"
+    }
+  ],
+  "limitation": "The integration server is local and does not prove public Bitcoin Testnet acceptance."
+}

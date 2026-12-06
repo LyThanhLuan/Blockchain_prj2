@@ -174,7 +174,10 @@ function planAmounts(utxoValue, requestedAmount, feeRate, destScriptLength) {
 }
 
 async function main() {
-  const cli = parseCliArgs(process.argv.slice(2));
+  const cli = parseCliArgs(process.argv.slice(2), {
+    requireDestination: false,
+    commandName: 'src/p2pkh/spend_p2pkh.js',
+  });
   const { wallet, keyPair, expectedScriptPubKey } = loadAndValidateWallet();
   const endpoints = resolveNetworkEndpoints(wallet.network, {
     testnet3: cli.testnet3,

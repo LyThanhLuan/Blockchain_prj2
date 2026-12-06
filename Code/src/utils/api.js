@@ -43,7 +43,8 @@ export function validator(pubkey, msghash, signature) {
   return ecc.verify(msghash, pubkey, signature);
 }
 
-export function parseCliArgs(argv) {
+export function parseCliArgs(argv, options = {}) {
+  const { requireDestination = true, commandName = 'src/multisig/spend_multisig.js' } = options;
   const allowedFlags = new Set(['--dry-run', '--testnet3', '--testnet4']);
   const flags = new Set();
   const positional = [];
@@ -63,9 +64,10 @@ export function parseCliArgs(argv) {
     throw new Error('Can not use --testnet3 and --testnet4 at the same time.');
   }
 
-  if (positional.length < 1 || positional.length > 2) {
+  const minimumPositionals = requireDestination ? 1 : 0;
+  if (positional.length < minimumPositionals || positional.length > 2) {
     throw new Error(
-      'Usage: node src/multisig/spend_multisig.js <destination_address> [amount_sats] [--dry-run] [--testnet3|--testnet4]'
+      `Usage: node ${commandName} ${requireDestination ? '<destination_address>' : '[destination_address]'} [amount_sats] [--dry-run] [--testnet3|--testnet4]`
     );
   }
 

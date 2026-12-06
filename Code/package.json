@@ -1,7 +1,14 @@
 {
+  "name": "blockchain-lab02-bitcoin-script",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "check": "node --check src/config.js && node --check src/utils/api.js && node --check src/utils/scriptInspector.js && node --check src/p2pkh/generate_p2pkh.js && node --check src/p2pkh/spend_p2pkh.js && node --check src/multisig/create_multisig.js && node --check src/multisig/spend_multisig.js",
+    "test": "node tests/offline_integration.mjs"
+  },
   "dependencies": {
     "@bitcoinerlab/secp256k1": "^1.0.2",
-    "bitcoinjs-lib": "^6.1.7",
+    "bitcoinjs-lib": "^6.1.8",
     "ecpair": "^2.1.0"
   },
   "type": "module"
